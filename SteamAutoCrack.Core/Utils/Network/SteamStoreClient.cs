@@ -31,7 +31,7 @@ public static class SteamStoreClient
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static DateTime _lastRequestUtc = DateTime.MinValue;
     private static bool _cacheLoaded;
-    private static bool _rateLimited;
+    private static DateTime _rateLimitedUntilUtc = DateTime.MinValue;
 
     private static string CachePath => Path.Combine(Config.Config.TempPath, "network", "appdetails_cache.json");
 
@@ -62,9 +62,10 @@ public static class SteamStoreClient
             DateTime.UtcNow - cached.FetchedUtc < TimeSpan.FromDays(30))
             return cached;
 
-        if (_rateLimited)
+        if (DateTime.UtcNow < _rateLimitedUntilUtc)
         {
-            _log.Debug("Steam store is rate limiting this session, using cached data for app {appId}.", appId);
+            _log.Debug("Steam store rate limited until {until:HH:mm}, using cached data for app {appId}.",
+                _rateLimitedUntilUtc, appId);
             return MemoryCache.TryGetValue(appId, out var fallback) ? fallback : null;
         }
 
@@ -78,18 +79,22 @@ public static class SteamStoreClient
             {
                 try
                 {
+                    using var requestCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    requestCts.CancelAfter(TimeSpan.FromSeconds(25));
+
                     using var response = await HttpClientProvider.Client
-                        .GetAsync(url, HttpCompletionOption.ResponseContentRead, cancellationToken)
+                        .GetAsync(url, HttpCompletionOption.ResponseContentRead, requestCts.Token)
                         .ConfigureAwait(false);
 
                     if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden)
                     {
                         var delay = GetRetryDelay(response, attempt);
-                        _log.Warning("Steam store rate limited ({(int)response.StatusCode}), waiting {delay}s...",
+                        _log.Warning("Steam store rate limited ({code}), waiting {delay:F0}s...",
                             (int)response.StatusCode, delay.TotalSeconds);
                         if (attempt >= 2)
                         {
-                            _rateLimited = true;
+                            // Stop hammering the endpoint, but try again later in the same session.
+                            _rateLimitedUntilUtc = DateTime.UtcNow.AddMinutes(15);
                             break;
                         }
 
@@ -104,7 +109,7 @@ public static class SteamStoreClient
                     }
 
                     response.EnsureSuccessStatusCode();
-                    var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    var json = await response.Content.ReadAsStringAsync(requestCts.Token).ConfigureAwait(false);
                     var details = Parse(appId, json);
                     if (details == null) return null;
 
