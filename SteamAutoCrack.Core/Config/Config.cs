@@ -30,14 +30,22 @@ public class Config
     public static LoggingLevelSwitch loggingLevelSwitch = new();
 
     /// <summary>
+    ///     Directory of SteamAutoCrack.exe.
+    ///     A single file build extracts its content into a temporary folder and
+    ///     AppDomain.CurrentDomain.BaseDirectory points there, which made the app read and write
+    ///     config.json / Goldberg / TEMP inside that throw-away folder (settings were never saved).
+    /// </summary>
+    public static string BaseDirectory { get; } = ResolveBaseDirectory();
+
+    /// <summary>
     ///     Temp file path.
     /// </summary>
-    public static string TempPath { get; set; } = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TEMP");
+    public static string TempPath { get; set; } = Path.Combine(BaseDirectory, "TEMP");
 
     /// <summary>
     ///     Config file path.
     /// </summary>
-    public static string ConfigPath { get; set; } = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config.json");
+    public static string ConfigPath { get; set; } = Path.Combine(BaseDirectory, "config.json");
 
     /// <summary>
     ///     Steam emulator config path.
@@ -47,7 +55,7 @@ public class Config
     /// <summary>
     ///     Path of steam emulator files.
     /// </summary>
-    public static string GoldbergPath { get; set; } = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Goldberg");
+    public static string GoldbergPath { get; set; } = Path.Combine(BaseDirectory, "Goldberg");
 
     /// <summary>
     ///     Path to process.
@@ -170,8 +178,8 @@ public class Config
     public static void ResettoDefaultAll()
     {
         EMUConfigPath = Path.Combine(TempPath, "steam_settings");
-        GoldbergPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Goldberg");
-        TempPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "TEMP");
+        GoldbergPath = Path.Combine(BaseDirectory, "Goldberg");
+        TempPath = Path.Combine(BaseDirectory, "TEMP");
         EnableDebugLog = false;
         LogToFile = false;
         Language = GetDefaultLanguage();
@@ -189,9 +197,41 @@ public class Config
         NetworkConfigs.ResettoDefault();
     }
 
+    /// <summary>
+    ///     Resolves the real installation directory. For a single file build the entry assembly has
+    ///     no location, so the path of the running executable is used instead.
+    /// </summary>
+    private static string ResolveBaseDirectory()
+    {
+        try
+        {
+            // The process path is the real SteamAutoCrack.exe even for a single file build,
+            // while the entry assembly location may point inside the extraction folder.
+            var processPath = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(processPath) &&
+                !Path.GetFileName(processPath).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                var directory = Path.GetDirectoryName(processPath);
+                if (!string.IsNullOrEmpty(directory)) return directory;
+            }
+
+            var entryAssembly = System.Reflection.Assembly.GetEntryAssembly();
+            if (entryAssembly != null && !string.IsNullOrEmpty(entryAssembly.Location))
+            {
+                var directory = Path.GetDirectoryName(entryAssembly.Location);
+                if (!string.IsNullOrEmpty(directory)) return directory;
+            }
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Failed to resolve the application directory.");
+        }
+
+        return AppContext.BaseDirectory;
+    }
     public static bool CheckCrackApplierMode()
     {
-        if (File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Apply_Crack"))) return true;
+        if (File.Exists(Path.Combine(BaseDirectory, "Apply_Crack"))) return true;
         return false;
     }
 

@@ -191,9 +191,9 @@ public partial class MainWindow
                 .Enrich.WithProperty("SourceContext", null)
                 .MinimumLevel.ControlledBy(Config.loggingLevelSwitch)
                 .WriteTo.ListViewSink(LogBox)
-                .WriteTo.File("error.log", LogEventLevel.Error,
+                .WriteTo.File(Path.Combine(Config.BaseDirectory, "error.log"), LogEventLevel.Error,
                     "[{Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}", shared: true)
-                .WriteTo.File("log.log",
+                .WriteTo.File(Path.Combine(Config.BaseDirectory, "log.log"),
                     outputTemplate: "[{Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}", shared: true)
                 .CreateLogger();
         else
@@ -201,7 +201,7 @@ public partial class MainWindow
                 .Enrich.WithProperty("SourceContext", null)
                 .MinimumLevel.ControlledBy(Config.loggingLevelSwitch)
                 .WriteTo.ListViewSink(LogBox)
-                .WriteTo.File("error.log", LogEventLevel.Error,
+                .WriteTo.File(Path.Combine(Config.BaseDirectory, "error.log"), LogEventLevel.Error,
                     "[{Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}", shared: true)
                 .CreateLogger();
         _log = Log.ForContext<MainWindow>();
@@ -225,6 +225,18 @@ public partial class MainWindow
 
     private void MainWindow_Closing(object sender, CancelEventArgs e)
     {
+        try
+        {
+            // Make sure a value that is still focused in a text box is committed before the config
+            // is written, otherwise a freshly typed Steam Web API key would be lost.
+            SteamWebAPIKey.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
+            if (Config.SaveCrackConfig) Config.SaveConfig();
+        }
+        catch (Exception ex)
+        {
+            _log?.Warning(ex, "Failed to persist the configuration before exit.");
+        }
+
         Environment.Exit(0);
     }
 

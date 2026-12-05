@@ -1,4 +1,4 @@
-﻿using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
 using AuthenticodeExaminer;
 using IniFile;
 using Serilog;
@@ -15,7 +15,7 @@ public class EMUApplyConfig
     /// <summary>
     ///     Path of steam emulator files.
     /// </summary>
-    public string GoldbergPath { get; set; } = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Goldberg");
+    public string GoldbergPath { get; set; } = Path.Combine(Config.Config.BaseDirectory, "Goldberg");
 
     /// <summary>
     ///     Path to apply steam emulator.
@@ -62,7 +62,7 @@ public class EMUApplyConfig
         /// <summary>
         ///     Path of steam emulator files.
         /// </summary>
-        public static readonly string GoldbergPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Goldberg");
+        public static readonly string GoldbergPath = Path.Combine(Config.Config.BaseDirectory, "Goldberg");
 
         /// <summary>
         ///     Emulator save location.

@@ -289,7 +289,7 @@ public static class ProxyPool
 
         try
         {
-            await ProbeAsync(cancellationToken).ConfigureAwait(false);
+            await ProbeAsync(false, cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -307,7 +307,7 @@ public static class ProxyPool
     ///     measures the throughput of the reachable mirrors one after another, because measuring them
     ///     in parallel would split the available bandwidth and rank them wrongly.
     /// </summary>
-    public static async Task<IReadOnlyList<ProxyProbeResult>> ProbeAsync(
+    public static async Task<IReadOnlyList<ProxyProbeResult>> ProbeAsync(bool thorough = false,
         CancellationToken cancellationToken = default)
     {
         EnsureInitialized();
@@ -319,11 +319,16 @@ public static class ProxyPool
             QuickProbeAsync(e, QuickTimeoutFor(e, perEndpointTimeout), cancellationToken))).ConfigureAwait(false);
 
         var results = quick.Select(q => q.Result).ToDictionary(r => r.Label, r => r);
-        var alive = quick.Where(q => q.Alive).OrderBy(q => q.Result.LatencyMs).Take(5).ToList();
+        var alive = quick.Where(q => q.Alive).OrderBy(q => q.Result.LatencyMs).ToList();
+        // The automatic warm up only measures the most promising routes to keep startup fast;
+        // the "test speed" button measures every reachable mirror.
+        if (!thorough) alive = alive.Take(5).ToList();
 
         // Phase 2: sequential throughput measurement with an overall budget.
         var budget = Stopwatch.StartNew();
-        var totalBudget = TimeSpan.FromSeconds(Math.Max(30, perEndpointTimeout * 4));
+        var totalBudget = TimeSpan.FromSeconds(thorough
+            ? Math.Max(90, perEndpointTimeout * 6)
+            : Math.Max(30, perEndpointTimeout * 4));
         foreach (var item in alive)
         {
             cancellationToken.ThrowIfCancellationRequested();

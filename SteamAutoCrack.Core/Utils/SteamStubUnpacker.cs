@@ -463,6 +463,7 @@ public class SteamStubUnpacker : ISteamStubUnpacker
             candidates.Add(Path.Combine(root, "SteamAPICheckBypass"));
         }
 
+        AddRoot(Config.Config.BaseDirectory);
         AddRoot(AppContext.BaseDirectory);
         AddRoot(AppDomain.CurrentDomain.BaseDirectory);
         AddRoot(Path.GetDirectoryName(Environment.ProcessPath));

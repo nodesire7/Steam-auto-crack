@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media;
 using SteamAutoCrack.Core.Config;
 using SteamAutoCrack.Core.Utils.Network;
 using SteamAutoCrack.Properties;
@@ -15,6 +17,7 @@ namespace SteamAutoCrack.ViewModels;
 internal class SettingsViewModel : INotifyPropertyChanged
 {
     private bool _ForceUpdate;
+    private bool _isTesting;
     private string _speedTestStatus = string.Empty;
     private string _UpdateBtnString = Resources.UpdateDownload;
 
@@ -187,27 +190,66 @@ internal class SettingsViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    ///     Measures every mirror once and reports the fastest one.
+    ///     One row per mirror in the speed test result list.
+    /// </summary>
+    public ObservableCollection<MirrorRow> MirrorResults { get; } = new();
+
+    public bool IsTesting
+    {
+        get => _isTesting;
+        private set
+        {
+            if (value == _isTesting) return;
+            _isTesting = value;
+            NotifyPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    ///     Measures every mirror and fills the result list, so the user sees the whole picture
+    ///     instead of only the winner.
     /// </summary>
     public async Task TestSpeedAsync()
     {
+        if (IsTesting) return;
+
+        IsTesting = true;
+        MirrorResults.Clear();
         SpeedTestStatus = Localize("TestingMirrors");
+
         try
         {
-            var results = await ProxyPool.ProbeAsync().ConfigureAwait(true);
-            var best = results.Where(r => r.Success && r.BytesPerSec > 0)
-                .OrderByDescending(r => r.BytesPerSec)
-                .FirstOrDefault();
+            var results = await ProxyPool.ProbeAsync(true).ConfigureAwait(true);
+            var ordered = results.OrderByDescending(r => r.BytesPerSec).ThenBy(r => r.LatencyMs).ToList();
+
+            foreach (var result in ordered)
+            {
+                if (result.Success && result.BytesPerSec > 0)
+                    MirrorResults.Add(new MirrorRow(result.Label,
+                        $"{result.KBps:F0} KB/s  ·  {result.LatencyMs:F0} ms", Brushes.Green));
+                else if (result.Success)
+                    MirrorResults.Add(new MirrorRow(result.Label,
+                        $"reachable  ·  {result.LatencyMs:F0} ms (not measured)", Brushes.DarkGoldenrod));
+                else
+                    MirrorResults.Add(new MirrorRow(result.Label, result.Error ?? "unavailable", Brushes.IndianRed));
+            }
+
+            var best = ordered.FirstOrDefault(r => r.Success && r.BytesPerSec > 0);
+            var available = ordered.Count(r => r.Success);
 
             SpeedTestStatus = best == null
                 ? Localize("NoMirrorAvailable")
-                : $"{Localize("FastestRoute")}: {best.Label} ({best.KBps:F0} KB/s)";
+                : $"{Localize("FastestRoute")}: {best.Label} ({best.KBps:F0} KB/s)   [{available}/{ordered.Count} available]";
 
             if (Config.SaveCrackConfig) Config.SaveConfig();
         }
         catch (Exception ex)
         {
             SpeedTestStatus = ex.Message;
+        }
+        finally
+        {
+            IsTesting = false;
         }
     }
 
@@ -258,4 +300,23 @@ public sealed class ProxyModeOption
     public GitHubProxyMode Mode { get; }
 
     public string Display { get; }
+}
+
+/// <summary>
+///     One line of the mirror speed test result list.
+/// </summary>
+public sealed class MirrorRow
+{
+    public MirrorRow(string label, string detail, Brush detailBrush)
+    {
+        Label = label;
+        Detail = detail;
+        DetailBrush = detailBrush;
+    }
+
+    public string Label { get; }
+
+    public string Detail { get; }
+
+    public Brush DetailBrush { get; }
 }
