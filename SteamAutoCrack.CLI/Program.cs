@@ -83,8 +83,11 @@ internal class Program
                 if (File.Exists(Config.ConfigPath)) Config.LoadConfig();
                 var updater = new EMUUpdater();
                 await updater.Init();
-                await updater.Download(parseResult.GetValue(ForceDownloadOption));
-                _log.Information("Updated Goldberg Steam emulator.");
+                if (await updater.Download(parseResult.GetValue(ForceDownloadOption)))
+                    _log.Information("Goldberg Steam emulator is ready ({version}).",
+                        string.IsNullOrEmpty(updater.LatestVersion) ? Config.GoldbergVersion : updater.LatestVersion);
+                else
+                    _log.Error("Failed to update the Goldberg Steam emulator.");
             }
             catch (Exception ex)
             {
@@ -103,8 +106,10 @@ internal class Program
             try
             {
                 if (parseResult.GetValue(DebugOption)) SetDebugLogLevel(levelSwitch);
-                await SteamAppList.Initialize(true).ConfigureAwait(false);
-                _log.Information("Steam App List Updated.");
+                if (File.Exists(Config.ConfigPath)) Config.LoadConfig();
+                var updated = await SteamAppList.Initialize(true).ConfigureAwait(false);
+                if (updated) _log.Information("Steam App List updated.");
+                else _log.Warning("Steam App List was not updated, the existing database is kept.");
             }
             catch (Exception ex)
             {
