@@ -74,6 +74,12 @@
   运行时如果仍然找不到，会给出明确提示而不是泛化的 `Failed to unpack`。
 * 命令行 `--debug` / `--force` / `--path` 参数在 System.CommandLine 2.x 下会抛
   `Names and aliases cannot contain whitespace`，已修复。
+* 单文件版此前把 `config.json` / `Goldberg` / `TEMP` 读写到**临时解包目录**，导致设置从不落盘（Steam Web API Key
+  保存不了）、Goldberg 被判定缺失；现在按 exe 所在目录解析路径，日志也改为绝对路径。
+* 设置窗口缺少 `LangKeys` 资源键时会抛 `XamlParseException` 直接结束进程，已补齐；并加入全局未处理异常兜底
+  （弹窗提示 + 写入 error.log，不再直接退出）。
+* Steam Web API Key 现在**输入即保存**，关闭窗口时还会再提交一次绑定，强制结束进程也不会丢。
+* 「测速并保存」改为测完**所有**可达镜像并逐条列出速度/延迟/失败原因（启动时的自动预热仍只测前 5 条以保证速度）。
 * Goldberg 版本文件缺失时不再抛异常，显示 `N/A`。
 * 更新失败时保留现有 Goldberg 并继续破解，不会因为"更新不了"而中断流程。
 

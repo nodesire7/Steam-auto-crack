@@ -48,6 +48,14 @@ A maintenance fork focused on networking, downloads and DLC metadata:
 * **Single file packaging fix.** The `SteamAPICheckBypass` DLLs are bundled into the single file
   (`IncludeAllContentForSelfExtract`), which fixes the `SteamAPICheckBypass.dll` not found error
   during unpacking.
+* **Single file path fix.** The single file build resolved `config.json`, `Goldberg` and `TEMP` inside the
+  temporary extraction folder, so settings were never persisted and the emulator was reported missing.
+  Paths now resolve against the real executable directory.
+* **Settings crash fix.** A missing `LangKeys` resource key threw a `XamlParseException` that terminated the
+  process when the settings window was opened. The keys were added and a global unhandled exception handler
+  now logs and shows a message instead of exiting.
+* **API key persistence.** The Steam Web API key is saved as you type and the binding is committed on shutdown.
+* **Complete speed test.** "Test mirror speed" now measures and lists every reachable mirror instead of the top 5.
 * **CLI fix.** `--debug`, `--force` and `--path` crashed with System.CommandLine 2.x; fixed.
 
 ### Build
