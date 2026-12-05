@@ -4,8 +4,10 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using System.Windows;
 using SteamAutoCrack.Core.Config;
+using SteamAutoCrack.Core.Utils.Network;
 using SteamAutoCrack.Properties;
 
 namespace SteamAutoCrack.ViewModels;
@@ -13,11 +15,13 @@ namespace SteamAutoCrack.ViewModels;
 internal class SettingsViewModel : INotifyPropertyChanged
 {
     private bool _ForceUpdate;
+    private string _speedTestStatus = string.Empty;
     private string _UpdateBtnString = Resources.UpdateDownload;
 
     public SettingsViewModel()
     {
         Languages = Enum.GetValues(typeof(Config.Languages)).Cast<Config.Languages>().ToList();
+        RefreshProxyModes();
     }
 
     public bool SaveCrackConfig
@@ -98,12 +102,119 @@ internal class SettingsViewModel : INotifyPropertyChanged
             {
                 Config.Language = value;
                 I18NExtension.Culture = new CultureInfo(Config.GetLanguage());
+                RefreshProxyModes();
                 NotifyPropertyChanged();
             }
         }
     }
 
     public List<Config.Languages> Languages { get; set; }
+
+    /// <summary>
+    ///     Where GitHub requests are routed: auto (fastest measured mirror), direct or custom.
+    /// </summary>
+    public GitHubProxyMode ProxyMode
+    {
+        get => Config.NetworkConfigs.GitHubProxyMode;
+
+        set
+        {
+            if (value == Config.NetworkConfigs.GitHubProxyMode) return;
+            Config.NetworkConfigs.GitHubProxyMode = value;
+            ProxyPool.ResetConfiguration();
+            NotifyPropertyChanged();
+            NotifyPropertyChanged(nameof(IsCustomProxy));
+        }
+    }
+
+    public bool IsCustomProxy => ProxyMode == GitHubProxyMode.Custom;
+
+    /// <summary>
+    ///     Semicolon separated mirror prefixes used in custom mode.
+    /// </summary>
+    public string CustomProxyPrefixes
+    {
+        get => Config.NetworkConfigs.CustomGitHubProxies;
+
+        set
+        {
+            if (value == Config.NetworkConfigs.CustomGitHubProxies) return;
+            Config.NetworkConfigs.CustomGitHubProxies = value ?? string.Empty;
+            ProxyPool.ResetConfiguration();
+            NotifyPropertyChanged();
+        }
+    }
+
+    public bool UseSystemProxy
+    {
+        get => Config.NetworkConfigs.UseSystemProxy;
+
+        set
+        {
+            if (value == Config.NetworkConfigs.UseSystemProxy) return;
+            Config.NetworkConfigs.UseSystemProxy = value;
+            HttpClientProvider.Reset();
+            NotifyPropertyChanged();
+        }
+    }
+
+    public List<ProxyModeOption> ProxyModes => _proxyModes;
+
+    private List<ProxyModeOption> _proxyModes = new();
+
+    private void RefreshProxyModes()
+    {
+        _proxyModes = new List<ProxyModeOption>
+        {
+            new(GitHubProxyMode.Auto, Localize("ProxyModeAuto")),
+            new(GitHubProxyMode.Direct, Localize("ProxyModeDirect")),
+            new(GitHubProxyMode.Custom, Localize("ProxyModeCustom"))
+        };
+
+        // Do not go through NotifyPropertyChanged: it would write config.json on every refresh.
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProxyModes)));
+    }
+
+    public string SpeedTestStatus
+    {
+        get => _speedTestStatus;
+        private set
+        {
+            if (value == _speedTestStatus) return;
+            _speedTestStatus = value;
+            NotifyPropertyChanged();
+        }
+    }
+
+    /// <summary>
+    ///     Measures every mirror once and reports the fastest one.
+    /// </summary>
+    public async Task TestSpeedAsync()
+    {
+        SpeedTestStatus = Localize("TestingMirrors");
+        try
+        {
+            var results = await ProxyPool.ProbeAsync().ConfigureAwait(true);
+            var best = results.Where(r => r.Success && r.BytesPerSec > 0)
+                .OrderByDescending(r => r.BytesPerSec)
+                .FirstOrDefault();
+
+            SpeedTestStatus = best == null
+                ? Localize("NoMirrorAvailable")
+                : $"{Localize("FastestRoute")}: {best.Label} ({best.KBps:F0} KB/s)";
+
+            if (Config.SaveCrackConfig) Config.SaveConfig();
+        }
+        catch (Exception ex)
+        {
+            SpeedTestStatus = ex.Message;
+        }
+    }
+
+    private static string Localize(string key)
+    {
+        return Resources.ResourceManager.GetString(key, new CultureInfo(Config.GetLanguage())) ?? key;
+    }
 
     #region INPC
 
@@ -123,7 +234,28 @@ internal class SettingsViewModel : INotifyPropertyChanged
         NotifyPropertyChanged("GoldbergVer");
         NotifyPropertyChanged("UpdateBtnString");
         NotifyPropertyChanged("ForceUpdate");
+        NotifyPropertyChanged(nameof(ProxyMode));
+        NotifyPropertyChanged(nameof(IsCustomProxy));
+        NotifyPropertyChanged(nameof(CustomProxyPrefixes));
+        NotifyPropertyChanged(nameof(UseSystemProxy));
+        RefreshProxyModes();
     }
 
     #endregion
+}
+
+/// <summary>
+///     One entry of the proxy mode combo box.
+/// </summary>
+public sealed class ProxyModeOption
+{
+    public ProxyModeOption(GitHubProxyMode mode, string display)
+    {
+        Mode = mode;
+        Display = display;
+    }
+
+    public GitHubProxyMode Mode { get; }
+
+    public string Display { get; }
 }

@@ -372,4 +372,34 @@
   <data name="EnableOnlyNotNthTime" xml:space="preserve">
     <value>Enable Only Not Nth Time</value>
   </data>
+  <data name="GitHubProxy" xml:space="preserve">
+    <value>GitHub Proxy</value>
+  </data>
+  <data name="ProxyModeAuto" xml:space="preserve">
+    <value>Auto (fastest mirror)</value>
+  </data>
+  <data name="ProxyModeDirect" xml:space="preserve">
+    <value>Direct connection</value>
+  </data>
+  <data name="ProxyModeCustom" xml:space="preserve">
+    <value>Custom proxies only</value>
+  </data>
+  <data name="CustomProxyPrefixes" xml:space="preserve">
+    <value>Custom proxy prefixes (separated by ";")</value>
+  </data>
+  <data name="TestMirrorSpeed" xml:space="preserve">
+    <value>Test mirror speed</value>
+  </data>
+  <data name="TestingMirrors" xml:space="preserve">
+    <value>Testing mirrors...</value>
+  </data>
+  <data name="FastestRoute" xml:space="preserve">
+    <value>Fastest route</value>
+  </data>
+  <data name="NoMirrorAvailable" xml:space="preserve">
+    <value>No working route found, direct connection will be used.</value>
+  </data>
+  <data name="UseSystemProxy" xml:space="preserve">
+    <value>Use the Windows system proxy (VPN / accelerator)</value>
+  </data>
 </root>

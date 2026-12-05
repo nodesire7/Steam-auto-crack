@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Threading.Tasks;
 using System.Windows;
 using Microsoft.Win32;
@@ -74,5 +74,21 @@ public partial class Settings : Window
     private void UpdateAppList_Click(object sender, RoutedEventArgs e)
     {
         Task.Run(async () => { await SteamAppList.Initialize(true).ConfigureAwait(false); });
+    }
+
+    /// <summary>
+    ///     Measures every GitHub mirror and keeps the fastest one for the following downloads.
+    /// </summary>
+    private async void TestSpeed_Click(object sender, RoutedEventArgs e)
+    {
+        TestSpeed.IsEnabled = false;
+        try
+        {
+            await viewModel.TestSpeedAsync();
+        }
+        finally
+        {
+            TestSpeed.IsEnabled = true;
+        }
     }
 }

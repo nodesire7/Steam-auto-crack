@@ -11,6 +11,7 @@ using System.Text.Json.Serialization;
 using IniFile;
 using Serilog;
 using SteamKit2;
+using SteamAutoCrack.Core.Utils.Network;
 using ValveKeyValue;
 using static SteamAutoCrack.Core.Utils.EMUGameInfoConfig;
 using Section = IniFile.Section;
@@ -671,6 +672,73 @@ internal abstract class Generator
             .ConfigureAwait(false);
     }
 
+    /// <summary>
+    ///     Resolves DLC ids to names: the local app list database first, then the Steam store for ids
+    ///     the database does not know (new or regional DLC). A missing name never becomes a wrong
+    ///     entry, it is reported as "Unknown Steam app" and cached for the next run.
+    /// </summary>
+    protected async Task<List<KeyValuePair<uint, string>>> ResolveDlcNamesAsync(IEnumerable<uint> dlcIds,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new List<KeyValuePair<uint, string>>();
+        var seen = new HashSet<uint>();
+        var unknown = 0;
+
+        foreach (var dlcId in dlcIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (dlcId == 0 || !seen.Add(dlcId)) continue;
+
+            string? name = null;
+            try
+            {
+                var app = await SteamAppList.GetAppById(dlcId).ConfigureAwait(false);
+                name = app?.Name;
+            }
+            catch (Exception ex)
+            {
+                _log.Debug(ex, "App list lookup failed for DLC {id}.", dlcId);
+            }
+
+            if (string.IsNullOrWhiteSpace(name))
+                name = await SteamStoreClient.GetNameAsync(dlcId, cancellationToken).ConfigureAwait(false);
+
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                unknown++;
+                name = "Unknown Steam app " + dlcId;
+            }
+
+            result.Add(new KeyValuePair<uint, string>(dlcId, name!));
+        }
+
+        _log.Information("Resolved {count} DLC name(s){unknown}.", result.Count,
+            unknown > 0 ? $", {unknown} unknown" : string.Empty);
+        return result;
+    }
+
+    /// <summary>
+    ///     Adds the [app::dlcs] section to configs.app.ini.
+    /// </summary>
+    protected bool WriteDlcSection(IReadOnlyList<KeyValuePair<uint, string>> dlcs)
+    {
+        if (dlcs.Count == 0) return false;
+
+        var dlcsection = new Section("app::dlcs")
+        {
+            new Property("unlock_all", "0", " 1=report all DLCs as unlocked",
+                " 0=report only the DLCs mentioned",
+                " some games check for \"hidden\" DLCs, hence this should be set to 1 in that case",
+                " but other games detect emus by querying for a fake/bad DLC, hence this should be set to 0 in that case",
+                " default=1")
+        };
+
+        dlcsection.AddComment(" format: ID=name");
+        foreach (var dlc in dlcs) dlcsection.Add(new Property(dlc.Key.ToString(), dlc.Value));
+        dlcsection.Items.Add(new BlankLine());
+        config_app.Add(dlcsection);
+        return true;
+    }
     protected void WriteIni()
     {
         try
@@ -1715,44 +1783,14 @@ internal class GeneratorSteamClient : Generator
         try
         {
             _log.Debug("Generating DLCs...");
-            var GameInfoDLCs = await GetSteam3AppSection(AppID, EAppInfoSection.Extended).ConfigureAwait(false);
-            if (GameInfoDLCs == null)
+            var DLCIds = await GetDlcIdsFromSteam3Async(cancellationToken).ConfigureAwait(false);
+
+            if (DLCIds.Count == 0)
             {
-                _log.Error("Failed to get game info, skipping generate DLCs...(AppID: {appid})", AppID);
-                return;
+                _log.Information("Steam returned no DLC list, asking the Steam store instead...(AppID: {appid})",
+                    AppID);
+                DLCIds = await SteamStoreClient.GetDlcIdsAsync(AppID, cancellationToken).ConfigureAwait(false);
             }
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var DLCIds = new List<uint>();
-            if (GameInfoDLCs["listofdlc"] != KeyValue.Invalid)
-            {
-                _log.Debug("Getting DLCs from Extended section...");
-                if (GameInfoDLCs["listofdlc"].Value != null)
-                {
-                    DLCIds.AddRange(
-                        new List<string>(GameInfoDLCs["listofdlc"].Value?.Split(',') ?? Array.Empty<string>())
-                            .ConvertAll(x =>
-                                Convert.ToUInt32(x)));
-                }
-                else
-                {
-                    _log.Information("No DLC in Extended section, skipping...(AppID: {appid})", AppID);
-                    return;
-                }
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var GameInfoDepots = await GetSteam3AppSection(AppID, EAppInfoSection.Depots).ConfigureAwait(false);
-
-            GameInfoDepots.Children.ForEach(delegate(KeyValue DepotIDs)
-            {
-                uint dlcid = 0;
-                if (DepotIDs.Children.Exists(x => x.Name == "dlcappid" && uint.TryParse(x.Value, out dlcid)))
-                    if (!DLCIds.Contains(dlcid))
-                        DLCIds.Add(dlcid);
-            });
 
             if (DLCIds.Count == 0)
             {
@@ -1760,91 +1798,8 @@ internal class GeneratorSteamClient : Generator
                 return;
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (UseSteamWebAppList)
-            {
-                await SteamAppList.WaitForReady().ConfigureAwait(false);
-                _log.Debug("Using Steam Web App list.");
-                var DLCInfos = new List<SteamApp>();
-                foreach (var DLCId in DLCIds)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    DLCInfos.Add(await SteamAppList.GetAppById(DLCId).ConfigureAwait(false));
-                }
-
-                var dlcsection = new Section("app::dlcs")
-                {
-                    new Property("unlock_all", "0", " 1=report all DLCs as unlocked",
-                        " 0=report only the DLCs mentioned",
-                        " some games check for \"hidden\" DLCs, hence this should be set to 1 in that case",
-                        " but other games detect emus by querying for a fake/bad DLC, hence this should be set to 0 in that case",
-                        " default=1")
-                };
-
-                dlcsection.AddComment(" format: ID=name");
-                foreach (var DLC in DLCInfos)
-                {
-                    string? name;
-                    string id;
-                    name = DLC.Name;
-                    if (DLC.AppId.HasValue)
-                    {
-                        id = DLC.AppId.Value.ToString();
-                        if (name == null || name == string.Empty) name = "Unknown Steam app " + id;
-                        dlcsection.Add(new Property(id, name));
-                    }
-                }
-
-                dlcsection.Items.Add(new BlankLine());
-                config_app.Add(dlcsection);
-            }
-            else
-            {
-                _log.Debug("Using Steam3 App list.");
-                var DLCs = new Dictionary<uint, KeyValue>();
-                IEnumerable<Task> getInfoTasksQuery =
-                    from DLCId in DLCIds
-                    select GetAppInfo(DLCId);
-
-                var getInfoTasks = getInfoTasksQuery.ToList();
-                while (getInfoTasks.Any())
-                {
-                    var finishedTask = await Task.WhenAny(getInfoTasks);
-                    getInfoTasks.Remove(finishedTask);
-                    cancellationToken.ThrowIfCancellationRequested();
-                }
-
-                foreach (var DLCId in DLCIds)
-                    if (!DLCs.ContainsKey(DLCId))
-                        DLCs.Add(DLCId, await GetSteam3AppSection(DLCId, EAppInfoSection.Common).ConfigureAwait(false));
-
-                var dlcsection = new Section("app::dlcs")
-                {
-                    new Property("unlock_all", "0", " 1=report all DLCs as unlocked",
-                        " 0=report only the DLCs mentioned",
-                        " some games check for \"hidden\" DLCs, hence this should be set to 1 in that case",
-                        " but other games detect emus by querying for a fake/bad DLC, hence this should be set to 0 in that case",
-                        " default=1")
-                };
-                dlcsection.AddComment(" format: ID=name");
-
-                foreach (var DLC in DLCs)
-                {
-                    string? name;
-                    string id;
-                    if (DLC.Value != null)
-                    {
-                        name = DLC.Value.Children.Find(x => x.Name == "name")?.Value;
-                        id = DLC.Key.ToString();
-                        if (name == null || name == string.Empty) name = "Unknown Steam app " + id;
-                        dlcsection.Add(new Property(id, name));
-                    }
-                }
-
-                dlcsection.Items.Add(new BlankLine());
-                config_app.Add(dlcsection);
-            }
+            var dlcs = await ResolveDlcNamesAsync(DLCIds, cancellationToken).ConfigureAwait(false);
+            WriteDlcSection(dlcs);
         }
         catch (OperationCanceledException)
         {
@@ -1856,6 +1811,74 @@ internal class GeneratorSteamClient : Generator
         }
 
         _log.Debug("Generated DLCs.");
+    }
+
+    /// <summary>
+    ///     Reads the DLC ids from the Steam app info (extended section and depot entries). Malformed
+    ///     values are skipped instead of aborting the whole DLC generation, which used to leave
+    ///     configs.app.ini without any DLC entry.
+    /// </summary>
+    private async Task<List<uint>> GetDlcIdsFromSteam3Async(CancellationToken cancellationToken)
+    {
+        var DLCIds = new List<uint>();
+
+        try
+        {
+            var GameInfoDLCs = await GetSteam3AppSection(AppID, EAppInfoSection.Extended).ConfigureAwait(false);
+            if (GameInfoDLCs != null && GameInfoDLCs["listofdlc"] != KeyValue.Invalid)
+            {
+                var raw = GameInfoDLCs["listofdlc"].Value;
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    _log.Debug("Getting DLCs from the Extended section...");
+                    foreach (var item in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var value = item.Trim();
+                        if (uint.TryParse(value, out var dlcid) && dlcid != 0)
+                        {
+                            if (!DLCIds.Contains(dlcid)) DLCIds.Add(dlcid);
+                        }
+                        else
+                        {
+                            _log.Debug("Ignoring invalid DLC id \"{value}\" from the Extended section.", value);
+                        }
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Failed to read the DLC list from Steam, the Steam store will be used instead.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        try
+        {
+            var GameInfoDepots = await GetSteam3AppSection(AppID, EAppInfoSection.Depots).ConfigureAwait(false);
+            if (GameInfoDepots != null && GameInfoDepots != KeyValue.Invalid)
+                foreach (var depot in GameInfoDepots.Children)
+                {
+                    var dlcEntry = depot.Children.FirstOrDefault(x => x.Name == "dlcappid");
+                    if (dlcEntry != null && uint.TryParse(dlcEntry.Value, out var dlcid) && dlcid != 0 &&
+                        !DLCIds.Contains(dlcid))
+                        DLCIds.Add(dlcid);
+                }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _log.Debug(ex, "Failed to read DLC depots from Steam.");
+        }
+
+        return DLCIds;
     }
 
     private async Task GetAppInfo(uint appID)
@@ -1917,6 +1940,13 @@ internal class GeneratorSteamClient : Generator
                     cancellationToken.ThrowIfCancellationRequested();
                 }
             }
+            else
+            {
+                // SteamKit could not log on (blocked, offline or Steam outage). DLC information is
+                // still available from the public store page, so the generated config stays useful.
+                _log.Warning("Could not connect to Steam, falling back to the Steam store for DLC information.");
+                await GenerateDLCs(cancellationToken).ConfigureAwait(false);
+            }
 
             Task.WaitAll(TaskA);
             cancellationToken.ThrowIfCancellationRequested();
@@ -1948,29 +1978,51 @@ internal class GeneratorSteamWeb : Generator
             _log.Debug("Generating DLCs...");
             var DLCIds = new List<uint>();
 
-            var client = new HttpClient();
-            client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
-            client.Timeout = TimeSpan.FromSeconds(30);
-            var response = await LimitSteamWebApiGET(client,
-                    new HttpRequestMessage(HttpMethod.Get,
-                        $"https://store.steampowered.com/api/appdetails/?appids={AppID}&l=english"), cancellationToken)
-                .ConfigureAwait(false);
-
-            cancellationToken.ThrowIfCancellationRequested();
-
-            if (response.StatusCode == HttpStatusCode.OK && response.Content != null)
+            for (var attempt = 0; attempt < 3 && DLCIds.Count == 0; attempt++)
             {
-                var responsejson =
-                    JsonDocument.Parse(
-                        await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false));
-                if (responsejson.RootElement.GetProperty(AppID.ToString()).GetProperty("success").GetBoolean())
-                    if (responsejson.RootElement.GetProperty(AppID.ToString()).GetProperty("data")
-                        .TryGetProperty("dlc", out var dlcid))
-                        foreach (var dlc in dlcid.EnumerateArray())
-                            DLCIds.Add(dlc.GetUInt32());
+                try
+                {
+                    var url = $"https://store.steampowered.com/api/appdetails/?appids={AppID}&l=english&cc=us";
+                    using var response = await LimitSteamWebApiGET(HttpClientProvider.Client,
+                            new HttpRequestMessage(HttpMethod.Get, url), cancellationToken)
+                        .ConfigureAwait(false);
+
+                    if (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
+                    {
+                        var delay = TimeSpan.FromSeconds(2 << attempt);
+                        _log.Warning("Steam store answered {code}, retrying in {seconds:F0}s...",
+                            (int)response.StatusCode, delay.TotalSeconds);
+                        await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                        continue;
+                    }
+
+                    if (!response.IsSuccessStatusCode) break;
+
+                    var json = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    using var document = JsonDocument.Parse(json);
+                    if (document.RootElement.TryGetProperty(AppID.ToString(), out var entry) &&
+                        entry.TryGetProperty("success", out var success) && success.GetBoolean() &&
+                        entry.TryGetProperty("data", out var data) &&
+                        data.TryGetProperty("dlc", out var dlcList) &&
+                        dlcList.ValueKind == JsonValueKind.Array)
+                        foreach (var item in dlcList.EnumerateArray())
+                            if (item.TryGetUInt32(out var dlcid) && dlcid != 0 && !DLCIds.Contains(dlcid))
+                                DLCIds.Add(dlcid);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _log.Warning(ex, "Failed to read the DLC list from the Steam store (attempt {attempt}/3).",
+                        attempt + 1);
+                    await Task.Delay(TimeSpan.FromSeconds(1 << attempt), cancellationToken).ConfigureAwait(false);
+                }
             }
 
-            cancellationToken.ThrowIfCancellationRequested();
+            if (DLCIds.Count == 0)
+                DLCIds = await SteamStoreClient.GetDlcIdsAsync(AppID, cancellationToken).ConfigureAwait(false);
 
             if (DLCIds.Count == 0)
             {
@@ -1978,37 +2030,8 @@ internal class GeneratorSteamWeb : Generator
                 return;
             }
 
-            await SteamAppList.WaitForReady().ConfigureAwait(false);
-            var DLCInfos = new List<SteamApp>();
-            foreach (var DLCId in DLCIds)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                DLCInfos.Add(await SteamAppList.GetAppById(DLCId).ConfigureAwait(false));
-            }
-
-            var dlcsection = new Section("app::dlcs")
-            {
-                new Property("unlock_all", "0", " 1=report all DLCs as unlocked", " 0=report only the DLCs mentioned",
-                    " some games check for \"hidden\" DLCs, hence this should be set to 1 in that case",
-                    " but other games detect emus by querying for a fake/bad DLC, hence this should be set to 0 in that case",
-                    " default=1")
-            };
-
-            foreach (var DLC in DLCInfos)
-            {
-                string? name;
-                string id;
-                name = DLC.Name;
-                if (DLC.AppId.HasValue)
-                {
-                    id = DLC.AppId.Value.ToString();
-                    if (name == null || name == string.Empty) name = "Unknown Steam app " + id;
-                    dlcsection.Add(new Property(id, name));
-                }
-            }
-
-            dlcsection.Items.Add(new BlankLine());
-            config_app.Add(dlcsection);
+            var dlcs = await ResolveDlcNamesAsync(DLCIds, cancellationToken).ConfigureAwait(false);
+            WriteDlcSection(dlcs);
         }
         catch (OperationCanceledException)
         {
@@ -2027,20 +2050,25 @@ internal class GeneratorSteamWeb : Generator
         try
         {
             await GenerateBasic().ConfigureAwait(false);
-            if (GetGameSchema().GetAwaiter().GetResult())
-            {
-                var Tasks2 = new List<Task>
+
+            // DLC information does not depend on the achievement schema: keep generating it when the
+            // Web API key is missing or rate limited, otherwise configs.app.ini loses all DLC entries.
+            var schemaAvailable = GetGameSchema().GetAwaiter().GetResult();
+
+            var tasks = new List<Task> { GenerateDLCs(cancellationToken) };
+            if (schemaAvailable)
+                tasks.AddRange(new[]
                 {
                     GenerateAchievements(cancellationToken), GenerateStats(cancellationToken),
-                    GenerateDLCs(cancellationToken), GenerateInventory(cancellationToken)
-                };
-                while (Tasks2.Count > 0)
-                {
-                    var finishedTask2 = await Task.WhenAny(Tasks2);
-                    Tasks2.Remove(finishedTask2);
+                    GenerateInventory(cancellationToken)
+                });
 
-                    cancellationToken.ThrowIfCancellationRequested();
-                }
+            while (tasks.Count > 0)
+            {
+                var finishedTask = await Task.WhenAny(tasks);
+                tasks.Remove(finishedTask);
+
+                cancellationToken.ThrowIfCancellationRequested();
             }
 
             cancellationToken.ThrowIfCancellationRequested();

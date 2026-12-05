@@ -125,6 +125,7 @@ public class Config
     public static EMUGameInfoConfigs EMUGameInfoConfigs { get; set; } = new();
     public static GenCrackOnlyConfigs GenCrackOnlyConfigs { get; set; } = new();
     public static ProcessConfigs ProcessConfigs { get; set; } = new();
+    public static NetworkConfigs NetworkConfigs { get; set; } = new();
 
     /// <summary>
     ///     GitHub API Token for EMUUpdater.
@@ -153,6 +154,8 @@ public class Config
             {
                 versionFile = Path.Combine(GoldbergPath, "commit_id");
             }
+            if (!File.Exists(versionFile)) return "N/A";
+
             var ver = File.ReadLines(versionFile).FirstOrDefault();
 
             return string.IsNullOrWhiteSpace(ver) ? "N/A" : ver;
@@ -183,6 +186,7 @@ public class Config
         EMUGameInfoConfigs.ResettoDefault();
         GenCrackOnlyConfigs.ResettoDefault();
         ProcessConfigs.ResettoDefault();
+        NetworkConfigs.ResettoDefault();
     }
 
     public static bool CheckCrackApplierMode()
@@ -204,6 +208,7 @@ public class Config
                 EMUGameInfoConfigs = EMUGameInfoConfigs,
                 GenCrackOnlyConfigs = GenCrackOnlyConfigs,
                 ProcessConfigs = ProcessConfigs,
+                NetworkConfigs = NetworkConfigs,
                 EnableDebugLog = EnableDebugLog,
                 LogToFile = LogToFile,
                 Language = Language
@@ -231,6 +236,7 @@ public class Config
                 EMUGameInfoConfigs = configs.EMUGameInfoConfigs ?? EMUGameInfoConfigs;
                 GenCrackOnlyConfigs = configs.GenCrackOnlyConfigs ?? GenCrackOnlyConfigs;
                 ProcessConfigs = configs.ProcessConfigs ?? ProcessConfigs;
+                NetworkConfigs = configs.NetworkConfigs ?? NetworkConfigs;
                 EnableDebugLog = configs.EnableDebugLog;
                 LogToFile = configs.LogToFile;
                 Language = configs.Language;
@@ -282,6 +288,7 @@ public class Configs
     public EMUGameInfoConfigs? EMUGameInfoConfigs { get; set; }
     public GenCrackOnlyConfigs? GenCrackOnlyConfigs { get; set; }
     public ProcessConfigs? ProcessConfigs { get; set; }
+    public NetworkConfigs? NetworkConfigs { get; set; }
     public bool EnableDebugLog { get; set; }
     public bool LogToFile { get; set; }
     public Config.Languages Language { get; set; }

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -9,6 +9,10 @@
     <Platforms>x86</Platforms>
     <Version>3.5.1.0</Version>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- Bundle content files (the SteamAPICheckBypass DLLs) into the single file. Without this the
+         published exe cannot find them and "Unpack" fails with a FileNotFoundException. -->
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <SatelliteResourceLanguages>en;zh-CN</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>

@@ -7,7 +7,7 @@
         xmlns:utils="clr-namespace:SteamAutoCrack.Utils"
         xmlns:steamAutoCrack="clr-namespace:SteamAutoCrack"
         mc:Ignorable="d"
-        Title="{I18N {x:Static steamAutoCrack:LangKeys.Settings}}" Height="400" Width="500"
+        Title="{I18N {x:Static steamAutoCrack:LangKeys.Settings}}" Height="560" Width="500"
         ResizeMode="CanMinimize">
     <Window.DataContext>
         <viewmodels:SettingsViewModel/>
@@ -53,6 +53,19 @@
             
 
         </Grid>
+        <Grid Margin="0,265,0,0" Height="125" Width="480" VerticalAlignment="Top">
+            <Border BorderBrush="Black" BorderThickness="1"/>
+            <TextBlock x:Name="GitHubProxyLabel" HorizontalAlignment="Left" Margin="10,8,0,0" TextWrapping="Wrap" Text="{I18N {x:Static steamAutoCrack:LangKeys.GitHubProxy}}" VerticalAlignment="Top"/>
+            <ComboBox x:Name="ProxyModeBox" HorizontalAlignment="Left" Margin="110,4,0,0" VerticalAlignment="Top" Width="215"
+                      ItemsSource="{Binding ProxyModes}" DisplayMemberPath="Display" SelectedValuePath="Mode" SelectedValue="{Binding ProxyMode}"/>
+            <CheckBox x:Name="UseSystemProxyBox" Content="{I18N {x:Static steamAutoCrack:LangKeys.UseSystemProxy}}" HorizontalAlignment="Left" Margin="10,32,0,0" VerticalAlignment="Top" IsChecked="{Binding UseSystemProxy}"/>
+            <TextBox x:Name="CustomProxyPrefixesBox" HorizontalAlignment="Left" Margin="10,58,0,0" VerticalAlignment="Top" Width="305"
+                     Text="{Binding CustomProxyPrefixes, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding IsCustomProxy}"/>
+            <Button x:Name="TestSpeed" Content="{I18N {x:Static steamAutoCrack:LangKeys.TestMirrorSpeed}}" HorizontalAlignment="Left" Margin="325,56,0,0" VerticalAlignment="Top" Width="145" Click="TestSpeed_Click"/>
+            <TextBlock x:Name="SpeedTestStatusText" HorizontalAlignment="Left" Margin="10,86,0,0" VerticalAlignment="Top" Width="460" TextWrapping="Wrap" Text="{Binding SpeedTestStatus}"/>
+            <TextBlock x:Name="CustomProxyHint" HorizontalAlignment="Left" Margin="10,106,0,0" VerticalAlignment="Top" Width="460" TextWrapping="Wrap" FontSize="10" Foreground="Gray" Text="{I18N {x:Static steamAutoCrack:LangKeys.CustomProxyPrefixes}}"/>
+        </Grid>
+
         <Button x:Name="Close" Content="{I18N {x:Static steamAutoCrack:LangKeys.Close}}" HorizontalAlignment="Center" Margin="0,0,0,10" VerticalAlignment="Bottom" Width="77" Click="Close_Click" IsDefault="True"/>
 
 

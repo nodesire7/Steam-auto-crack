@@ -29,6 +29,35 @@ Latest Version 3.0 Using .Net 10.0.
 * Automatic Generate Crack Only File and pack with zip File.
 * Automatic Restore Crack.
 
+## Changes in this repository
+
+A maintenance fork focused on networking, downloads and DLC metadata:
+
+* **GitHub mirror pool with speed based routing.** Public mirrors are probed in parallel for
+  reachability and then measured one by one; the fastest route is cached for 12 hours. Downloads
+  resume, fail over to the next mirror when the speed drops below the threshold, and are verified by
+  size and SHA256. Configurable through `NetworkConfigs` in `config.json`
+  (`GitHubProxyMode`: 0 auto / 1 direct / 2 custom, `CustomGitHubProxies`, `MinDownloadSpeedKBps`,
+  `SpeedTestTimeoutMs`, `MaxRetries`, `UseSystemProxy`) or from the settings window.
+* **No dependency on api.github.com.** The latest release tag is read from the
+  `/releases/latest` redirect and the asset is verified with a HEAD request, so an API rate limit
+  (HTTP 403 on shared IPs) no longer breaks the emulator update. Release information is cached on disk.
+* **DLC metadata fixes.** Invalid entries in Steam's DLC list no longer abort the whole DLC
+  section, DLC names fall back from the app list database to the Steam store (and a 30 day cache),
+  and the Steam store is used automatically when SteamKit cannot connect or no Web API key is set.
+* **Single file packaging fix.** The `SteamAPICheckBypass` DLLs are bundled into the single file
+  (`IncludeAllContentForSelfExtract`), which fixes the `SteamAPICheckBypass.dll` not found error
+  during unpacking.
+* **CLI fix.** `--debug`, `--force` and `--path` crashed with System.CommandLine 2.x; fixed.
+
+### Build
+
+```powershell
+.\build.ps1                  # dist\SteamAutoCrack-framework.zip + dist\SteamAutoCrack-standalone.zip
+.\build.ps1 -Mode framework  # small build, requires .NET 10 Desktop Runtime
+.\build.ps1 -Mode standalone # self contained build, no runtime required
+```
+
 ## Dependencies
 
 * <https://github.com/atom0s/Steamless>

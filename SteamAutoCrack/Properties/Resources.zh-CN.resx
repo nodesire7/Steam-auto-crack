@@ -372,4 +372,34 @@
   <data name="EnableOnlyNotNthTime" xml:space="preserve">
     <value>仅非第 N 次启用</value>
   </data>
+  <data name="GitHubProxy" xml:space="preserve">
+    <value>GitHub 代理</value>
+  </data>
+  <data name="ProxyModeAuto" xml:space="preserve">
+    <value>自动（按速度选择最快线路）</value>
+  </data>
+  <data name="ProxyModeDirect" xml:space="preserve">
+    <value>直连</value>
+  </data>
+  <data name="ProxyModeCustom" xml:space="preserve">
+    <value>仅使用自定义代理</value>
+  </data>
+  <data name="CustomProxyPrefixes" xml:space="preserve">
+    <value>自定义代理前缀（用 ; 分隔）</value>
+  </data>
+  <data name="TestMirrorSpeed" xml:space="preserve">
+    <value>测速并保存</value>
+  </data>
+  <data name="TestingMirrors" xml:space="preserve">
+    <value>正在测速...</value>
+  </data>
+  <data name="FastestRoute" xml:space="preserve">
+    <value>最快线路</value>
+  </data>
+  <data name="NoMirrorAvailable" xml:space="preserve">
+    <value>没有可用线路，将使用直连。</value>
+  </data>
+  <data name="UseSystemProxy" xml:space="preserve">
+    <value>使用系统代理（VPN / 加速器）</value>
+  </data>
 </root>

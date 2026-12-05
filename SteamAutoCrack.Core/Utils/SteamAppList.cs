@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Http;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FuzzySharp;
@@ -6,6 +8,7 @@ using FuzzySharp.SimilarityRatio.Scorer.Composite;
 using NinjaNye.SearchExtensions;
 using Serilog;
 using SQLite;
+using SteamAutoCrack.Core.Utils.Network;
 
 namespace SteamAutoCrack.Core.Utils;
 
@@ -60,7 +63,7 @@ public class SteamAppList
 
     private static TaskCompletionSource<bool> _initializationTcs = new();
 
-    public static async Task Initialize(bool forceupdate = false)
+    public static async Task<bool> Initialize(bool forceupdate = false, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -81,7 +84,7 @@ public class SteamAppList
             if (bInited && !needsUpdate && !forceupdate)
             {
                 _log.Debug("Already initialized Steam App list.");
-                return;
+                return true;
             }
 
             // Make db firstly inited if there's data
@@ -96,15 +99,16 @@ public class SteamAppList
                 try
                 {
                     _log.Information("Updating Steam App list...");
-                    if (Config.Config.EMUGameInfoConfigs.SteamWebAPIKey == string.Empty)
+                    if (string.IsNullOrWhiteSpace(Config.Config.EMUGameInfoConfigs.SteamWebAPIKey))
                     {
-                        _log.Warning("Steam Web API Key / Access Token not set. Please set it to update Steam App List.");
+                        _log.Warning(
+                            "Steam Web API Key / Access Token not set, the Steam app list cannot be refreshed. " +
+                            "DLC names will be resolved from the Steam store instead.");
                         if (!dbExistsWithData) bDisposed = true;
-                        return;
+                        return false;
                     }
 
-                    using var client = new HttpClient();
-                    uint lastAppId = 0;
+                    var lastAppId = 0u;
                     var haveMore = false;
                     var allApps = new List<SteamApp>();
                     var requestKey = Config.Config.EMUGameInfoConfigs.SteamWebAPIKey;
@@ -112,53 +116,29 @@ public class SteamAppList
                         ? $"key=&access_token={requestKey}"
                         : $"key={requestKey}";
 
-                    var maxRetries = 3;
+                    var maxRetries = Math.Max(3, Config.Config.NetworkConfigs.MaxRetries);
 
                     do
                     {
                         var url = $"{steamapplisturl}?{authParam}&max_results=50000&last_appid={lastAppId}";
                         _log.Debug("Requesting Steam App list batch with last_appid={lastAppId}", lastAppId);
 
-                        var attempt = 0;
-                        var batchSuccess = false;
-                        while (attempt < maxRetries && !batchSuccess)
+                        var steamApps = await FetchBatchAsync(url, maxRetries, cancellationToken).ConfigureAwait(false);
+                        if (steamApps == null)
                         {
-                            attempt++;
-                            try
-                            {
-                                var response = await client.GetAsync(url).ConfigureAwait(false);
-                                response.EnsureSuccessStatusCode();
-                                var responseBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-
-                                var steamApps = DeserializeSteamApps(responseBody);
-                                if (steamApps?.AppList?.Apps != null && steamApps.AppList.Apps.Count > 0)
-                                {
-                                    allApps.AddRange(steamApps.AppList.Apps);
-                                    _log.Debug("Fetched {count} apps in this batch.", steamApps.AppList.Apps.Count);
-                                }
-
-                                haveMore = steamApps?.AppList?.HaveMoreResults ?? false;
-                                lastAppId = steamApps?.AppList?.LastAppId ?? 0;
-
-                                batchSuccess = true;
-                            }
-                            catch (Exception ex)
-                            {
-                                _log.Warning(ex, "Failed to fetch Steam App batch (attempt {attempt}/{maxRetries}).",
-                                    attempt, maxRetries);
-                                if (attempt < maxRetries)
-                                {
-                                    var delayMs = (int)(1000 * Math.Pow(2, attempt - 1));
-                                    await Task.Delay(delayMs).ConfigureAwait(false);
-                                }
-                                else
-                                {
-                                    _log.Error(ex, "Exhausted retries fetching Steam App list. Aborting update.");
-                                    if (!dbExistsWithData) bDisposed = true;
-                                    return;
-                                }
-                            }
+                            _log.Error("Exhausted retries fetching the Steam App list, keeping the existing database.");
+                            if (!dbExistsWithData) bDisposed = true;
+                            return false;
                         }
+
+                        if (steamApps.AppList?.Apps is { Count: > 0 })
+                        {
+                            allApps.AddRange(steamApps.AppList.Apps);
+                            _log.Debug("Fetched {count} apps in this batch.", steamApps.AppList.Apps.Count);
+                        }
+
+                        haveMore = steamApps.AppList?.HaveMoreResults ?? false;
+                        lastAppId = steamApps.AppList?.LastAppId ?? 0;
                     } while (haveMore);
 
                     if (allApps.Count > 0)
@@ -168,12 +148,16 @@ public class SteamAppList
                     }
                     else
                     {
-                        _log.Information("No apps fetched from Steam App list update.");
+                        _log.Information("No apps fetched from Steam App list update, keeping the existing database.");
+                        if (!dbExistsWithData) bDisposed = true;
+                        return false;
                     }
                 }
                 catch (Exception ex)
                 {
-                    _log.Error(ex, "Failed to initialize Steam App list, Retrying...");
+                    _log.Error(ex, "Failed to update Steam App list, keeping the existing database.");
+                    if (!dbExistsWithData) bDisposed = true;
+                    return false;
                 }
             else
                 _log.Information("Applist already updated to latest version.");
@@ -186,12 +170,73 @@ public class SteamAppList
 
             var updatedCount = await db.Table<SteamApp>().CountAsync().ConfigureAwait(false);
             _log.Information("Initialized Steam App list, App Count: {count}", updatedCount);
+            return true;
         }
         catch (Exception ex)
         {
             _log.Error(ex, "Failed to initialize Steam App list.");
             bDisposed = true;
+            return false;
         }
+    }
+
+    /// <summary>
+    ///     Fetches one page of the app list, retrying with a backoff that honours "Retry-After".
+    /// </summary>
+    private static async Task<StoreSteamAppsV1?> FetchBatchAsync(string url, int maxRetries,
+        CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; attempt <= maxRetries; attempt++)
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                cts.CancelAfter(TimeSpan.FromSeconds(60));
+
+                using var response = await HttpClientProvider.Client
+                    .SendAsync(request, HttpCompletionOption.ResponseContentRead, cts.Token).ConfigureAwait(false);
+
+                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                {
+                    _log.Error("Steam rejected the Web API key / access token ({code}). " +
+                               "Check the key in the settings; DLC names will be resolved from the store instead.",
+                        (int)response.StatusCode);
+                    return null;
+                }
+
+                if (response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500)
+                {
+                    var delay = GetRetryDelay(response, attempt);
+                    _log.Warning("Steam app list request failed with {code}, retrying in {seconds:F0}s...",
+                        (int)response.StatusCode, delay.TotalSeconds);
+                    await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
+                response.EnsureSuccessStatusCode();
+                var body = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+                return DeserializeSteamApps(body);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "Failed to fetch Steam App batch (attempt {attempt}/{maxRetries}).", attempt,
+                    maxRetries);
+                if (attempt < maxRetries)
+                    await Task.Delay(TimeSpan.FromSeconds(1 << (attempt - 1)), cancellationToken).ConfigureAwait(false);
+            }
+
+        return null;
+    }
+
+    private static TimeSpan GetRetryDelay(HttpResponseMessage response, int attempt)
+    {
+        if (response.Headers.RetryAfter?.Delta is { } delta && delta > TimeSpan.Zero)
+            return delta > TimeSpan.FromSeconds(30) ? TimeSpan.FromSeconds(30) : delta;
+        return TimeSpan.FromSeconds(Math.Min(20, 2 << attempt));
     }
 
     public static async Task WaitForReady()
@@ -219,8 +264,7 @@ public class SteamAppList
         catch (Exception ex)
         {
             _log.Error(ex, "Failed to deserialize Steam App list JSON.");
-            return new StoreSteamAppsV1
-                { AppList = new AppList { Apps = new List<SteamApp>(), HaveMoreResults = false, LastAppId = 0 } };
+            return null;
         }
     }
 
@@ -274,14 +318,24 @@ public class SteamAppList
     public static async Task<SteamApp> GetAppById(uint appid)
     {
         _log?.Debug($"Trying to get app with ID {appid}");
-        var app = await db!.Table<SteamApp>().FirstOrDefaultAsync(x => x.AppId.Equals(appid)).ConfigureAwait(false);
-        if (app != null) _log?.Debug($"Successfully got app {app}");
-        else
-            return new SteamApp
+        if (db != null)
+        {
+            var app = await db.Table<SteamApp>().FirstOrDefaultAsync(x => x.AppId.Equals(appid)).ConfigureAwait(false);
+            if (app != null)
             {
-                AppId = appid,
-                Name = null
-            };
-        return app;
+                _log?.Debug($"Successfully got app {app}");
+                return app;
+            }
+        }
+
+        // Not in the local database (new DLC, deleted app, stale database): ask the store.
+        var name = await SteamStoreClient.GetNameAsync(appid).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            _log?.Debug("Resolved app {appid} from the Steam store: {name}", appid, name);
+            return new SteamApp { AppId = appid, Name = name };
+        }
+
+        return new SteamApp { AppId = appid, Name = null };
     }
 }

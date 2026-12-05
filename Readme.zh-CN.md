@@ -29,6 +29,64 @@
 * 自动生成仅破解文件并打包成zip文件。
 * 自动恢复破解。
 
+## 本仓库改动（GBT 修改版）
+
+在原版基础上修复了联网、下载与 DLC 相关的问题。
+
+### GitHub 代理（按速度自动选择）
+
+* 内置一批公共 GitHub 加速前缀，启动时并发探测、再逐条测速，按实测速度选最快线路，结果缓存 12 小时。
+* 下载支持断点续传、低速自动切换、大小与 SHA256 校验；线路失败会换下一条重试，而不是直接报错。
+* 设置窗口新增「GitHub 代理」区域，可一键「测速并保存」。
+* `config.json` 新增 `NetworkConfigs`：
+
+| 字段 | 说明 | 默认 |
+| --- | --- | --- |
+| `GitHubProxyMode` | `0` 自动测速 / `1` 直连 / `2` 仅用自定义代理 | `0` |
+| `CustomGitHubProxies` | 自定义前缀，多个用 `;` 分隔，如 `https://ghfast.top/;https://gh-proxy.com/` | 空 |
+| `MinDownloadSpeedKBps` | 下载速度低于该值就自动换线路 | `64` |
+| `SpeedTestTimeoutMs` | 单条线路测速超时（毫秒） | `8000` |
+| `MaxRetries` | 单个文件最大尝试次数 | `4` |
+| `UseSystemProxy` | 是否使用系统代理（VPN / 加速器） | `true` |
+
+### 不再依赖 api.github.com
+
+* 获取 Goldberg 最新版本改为读取 `github.com/<owner>/<repo>/releases/latest` 的 302 跳转来确定 tag，
+  再用 HEAD 请求确认资源存在与大小，**完全不消耗 API 配额**；只有配置了 `GitHubToken` 时才用 API 取 sha256。
+* 即使 API 返回 403（同一出口 IP 被限流）也能正常更新——这正是旧版 `EMUUpdater` 报
+  `Failed to fetch GitHub release, status code: "Forbidden"` 的原因。
+* 更新信息缓存到 `TEMP\network\releases.json`，断网时仍可使用上次结果。
+
+### DLC 信息修复
+
+* 旧版只要 Steam 返回的 DLC 列表里出现一个异常值（空格、空项），`Convert.ToUInt32` 就会抛异常，
+  整个 DLC 生成被跳过，`configs.app.ini` 里一条 DLC 都没有；现在逐项 `TryParse`，非法值跳过并继续。
+* DLC 名称按顺序解析：本地 Steam 应用列表数据库 → Steam 商店 `appdetails` → 本地缓存（30 天），
+  新 DLC 或国区 DLC 不会再变成空名字/错误名字。
+* 数据库里查不到的 AppID 会自动去商店补全，并发受限并带重试，遇到 429/5xx 按 `Retry-After` 退避。
+* SteamKit 连不上 Steam 时，自动改用商店接口获取 DLC 列表，不再整段放弃。
+* 没有 Steam Web API Key 时也会生成 DLC（旧版把 DLC 生成放在"拿到成就 schema"之后，没 key 就没有 DLC）。
+
+### 其他修复
+
+* 单文件发布时把 `SteamAPICheckBypass` 一起打包（`IncludeAllContentForSelfExtract`），
+  修复 `Could not find file ...\SteamAPICheckBypass\SteamAPICheckBypass.dll` 导致解包失败的问题。
+  运行时如果仍然找不到，会给出明确提示而不是泛化的 `Failed to unpack`。
+* 命令行 `--debug` / `--force` / `--path` 参数在 System.CommandLine 2.x 下会抛
+  `Names and aliases cannot contain whitespace`，已修复。
+* Goldberg 版本文件缺失时不再抛异常，显示 `N/A`。
+* 更新失败时保留现有 Goldberg 并继续破解，不会因为"更新不了"而中断流程。
+
+### 编译
+
+```powershell
+.\build.ps1                  # dist\SteamAutoCrack-framework.zip + dist\SteamAutoCrack-standalone.zip
+.\build.ps1 -Mode framework  # 仅小体积版本（需要 .NET 10 Desktop Runtime）
+.\build.ps1 -Mode standalone # 自包含版本（体积大，无需安装运行时）
+```
+
+也可以用 Visual Studio 2022 直接编译 `SteamAutoCrack.sln`（平台选择 x86）。
+
 ## 依赖
 
 * <https://github.com/atom0s/Steamless>

@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Text.Json;
 using Serilog;
 using Steamless.API.Model;
@@ -293,11 +293,6 @@ public class SteamStubUnpacker : ISteamStubUnpacker
     {
         try
         {
-            var dllPaths = AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES")?.ToString();
-
-            var pathsList = new List<string>(dllPaths?.Split(';') ?? Array.Empty<string>());
-            var dllPath = "";
-            var dll = "";
             var targetDllName = _SteamAPICheckBypassDLL switch
             {
                 SteamStubUnpackerConfig.SteamAPICheckBypassDLLs.WINMM_DLL => "winmm.dll",
@@ -335,16 +330,14 @@ public class SteamStubUnpacker : ISteamStubUnpacker
                 _ => throw new InvalidOperationException("Invalid SteamAPICheckBypassMode")
             };
 
-            foreach (var dirPath in pathsList.AsReadOnly())
-            {
-                var fullPath = Path.Combine(dirPath, "SteamAPICheckBypass");
-                if (Directory.Exists(fullPath))
-                {
-                    dllPath = fullPath;
-                    break;
-                }
-            }
+            var dllPath = LocateSteamAPICheckBypassDirectory();
+            if (string.IsNullOrEmpty(dllPath))
+                throw new FileNotFoundException(
+                    "SteamAPICheckBypass was not found. Make sure the \"SteamAPICheckBypass\" folder " +
+                    "(SteamAPICheckBypass.dll / SteamAPICheckBypass_x32.dll) is next to SteamAutoCrack.exe, " +
+                    "or set the bypass mode to \"Disabled\".");
 
+            var dll = string.Empty;
             var files = new List<string>();
 
             if (folder)
@@ -453,5 +446,41 @@ public class SteamStubUnpacker : ISteamStubUnpacker
             _log.Error(ex, "Failed to apply SteamAPICheckBypass.");
             throw new Exception("Failed to apply SteamAPICheckBypass.");
         }
+    }
+
+    /// <summary>
+    ///     Finds the "SteamAPICheckBypass" folder. A single file build extracts its content into a
+    ///     temporary directory while a normal build keeps the folder next to the executable, so both
+    ///     locations and the native search path are checked.
+    /// </summary>
+    private static string? LocateSteamAPICheckBypassDirectory()
+    {
+        var candidates = new List<string>();
+
+        void AddRoot(string? root)
+        {
+            if (string.IsNullOrWhiteSpace(root)) return;
+            candidates.Add(Path.Combine(root, "SteamAPICheckBypass"));
+        }
+
+        AddRoot(AppContext.BaseDirectory);
+        AddRoot(AppDomain.CurrentDomain.BaseDirectory);
+        AddRoot(Path.GetDirectoryName(Environment.ProcessPath));
+        AddRoot(Path.GetDirectoryName(typeof(SteamStubUnpacker).Assembly.Location));
+
+        var nativeDirectories = AppContext.GetData("NATIVE_DLL_SEARCH_DIRECTORIES")?.ToString();
+        if (!string.IsNullOrWhiteSpace(nativeDirectories))
+            foreach (var directory in nativeDirectories.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                AddRoot(directory);
+
+        foreach (var candidate in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!Directory.Exists(candidate)) continue;
+            if (File.Exists(Path.Combine(candidate, "SteamAPICheckBypass.dll")) ||
+                File.Exists(Path.Combine(candidate, "SteamAPICheckBypass_x32.dll")))
+                return candidate;
+        }
+
+        return null;
     }
 }
