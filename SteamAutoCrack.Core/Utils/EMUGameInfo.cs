@@ -718,6 +718,28 @@ internal abstract class Generator
     }
 
     /// <summary>
+    ///     Merges DLC id lists from several sources (appinfo, SteamKit, store), keeping the first
+    ///     seen order and dropping duplicates and zero ids.
+    /// </summary>
+    protected static List<uint> MergeDlcIds(params IEnumerable<uint>[] sources)
+    {
+        var result = new List<uint>();
+        var seen = new HashSet<uint>();
+
+        foreach (var source in sources)
+        {
+            if (source == null) continue;
+            foreach (var id in source)
+            {
+                if (id == 0 || !seen.Add(id)) continue;
+                result.Add(id);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
     ///     Adds the [app::dlcs] section to configs.app.ini.
     /// </summary>
     protected bool WriteDlcSection(IReadOnlyList<KeyValuePair<uint, string>> dlcs)
@@ -1783,14 +1805,20 @@ internal class GeneratorSteamClient : Generator
         try
         {
             _log.Debug("Generating DLCs...");
-            var DLCIds = await GetDlcIdsFromSteam3Async(cancellationToken).ConfigureAwait(false);
+            var steamIds = await GetDlcIdsFromSteam3Async(cancellationToken).ConfigureAwait(false);
+            var appInfoIds = await SteamAppInfoClient.GetDlcIdsAsync(AppID, cancellationToken).ConfigureAwait(false);
+            var DLCIds = MergeDlcIds(appInfoIds, steamIds);
 
             if (DLCIds.Count == 0)
             {
                 _log.Information("Steam returned no DLC list, asking the Steam store instead...(AppID: {appid})",
                     AppID);
-                DLCIds = await SteamStoreClient.GetDlcIdsAsync(AppID, cancellationToken).ConfigureAwait(false);
+                DLCIds = MergeDlcIds(
+                    await SteamStoreClient.GetDlcIdsAsync(AppID, cancellationToken).ConfigureAwait(false));
             }
+
+            _log.Information("DLC ids: appinfo {appinfo}, Steam {steam} -> {total}", appInfoIds.Count,
+                steamIds.Count, DLCIds.Count);
 
             if (DLCIds.Count == 0)
             {
@@ -1891,7 +1919,18 @@ internal class GeneratorSteamClient : Generator
         if (steam3!.IsLoggedOn || steam3.bAborted)
             return steam3.IsLoggedOn;
 
-        steam3.WaitUntilCallback(() => { }, () => steam3.IsLoggedOn, cancellationToken);
+        try
+        {
+            steam3.WaitUntilCallback(() => { }, () => steam3.IsLoggedOn, cancellationToken);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _log.Warning("Timed out while connecting to Steam.");
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Failed to connect to Steam.");
+        }
 
         return steam3.IsLoggedOn;
     }
@@ -1901,7 +1940,19 @@ internal class GeneratorSteamClient : Generator
         try
         {
             await GenerateBasic().ConfigureAwait(false);
-            await Steam3Start(cancellationToken).ConfigureAwait(false);
+
+            try
+            {
+                await Steam3Start(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                _log.Warning("Steam session start timed out, continuing without Steam info...");
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "Steam session failed to start, continuing without Steam info...");
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -1924,7 +1975,15 @@ internal class GeneratorSteamClient : Generator
 
             if (WaitForConnected(cancellationToken))
             {
-                await GetAppInfo(AppID).ConfigureAwait(false);
+                try
+                {
+                    await GetAppInfo(AppID).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    _log.Warning(ex, "Failed to request app info from Steam, using local data only.");
+                }
+
                 cancellationToken.ThrowIfCancellationRequested();
                 var Tasks1 = new List<Task>
                 {
@@ -1948,12 +2007,24 @@ internal class GeneratorSteamClient : Generator
                 await GenerateDLCs(cancellationToken).ConfigureAwait(false);
             }
 
-            Task.WaitAll(TaskA);
+            try
+            {
+                await TaskA.ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                _log.Warning("Achievement generation timed out, keeping the generated config.");
+            }
+            catch (Exception ex)
+            {
+                _log.Warning(ex, "Achievement generation failed, keeping the generated config.");
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             WriteIni();
             steam3?.Disconnect();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             _log.Information("Operation was canceled.");
         }
@@ -2024,6 +2095,16 @@ internal class GeneratorSteamWeb : Generator
             if (DLCIds.Count == 0)
                 DLCIds = await SteamStoreClient.GetDlcIdsAsync(AppID, cancellationToken).ConfigureAwait(false);
 
+            var storeIds = DLCIds.ToList();
+
+            // The store page only lists DLCs that are still for sale; delisted packs are missing there
+            // (e.g. 12 of 14 for app 1408610). The appinfo knows all of them.
+            var appInfoIds = await SteamAppInfoClient.GetDlcIdsAsync(AppID, cancellationToken).ConfigureAwait(false);
+            DLCIds = MergeDlcIds(appInfoIds, storeIds);
+
+            _log.Information("DLC ids: appinfo {appinfo}, store {store} -> {total}", appInfoIds.Count,
+                storeIds.Count, DLCIds.Count);
+
             if (DLCIds.Count == 0)
             {
                 _log.Debug("No DLCs. Skipping...");
@@ -2074,7 +2155,7 @@ internal class GeneratorSteamWeb : Generator
             cancellationToken.ThrowIfCancellationRequested();
             WriteIni();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             _log.Information("Operation was canceled.");
         }

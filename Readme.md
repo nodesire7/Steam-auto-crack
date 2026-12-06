@@ -56,6 +56,10 @@ A maintenance fork focused on networking, downloads and DLC metadata:
   now logs and shows a message instead of exiting.
 * **API key persistence.** The Steam Web API key is saved as you type and the binding is committed on shutdown.
 * **Complete speed test.** "Test mirror speed" now measures and lists every reachable mirror instead of the top 5.
+* **Complete DLC list.** DLC ids now come from Steam's appinfo `listofdlc` merged with the store
+  `appdetails` list, so delisted packs are no longer missing (e.g. 12 of 14 for app 1408610 before).
+* **SteamKit failures degrade gracefully.** A connection timeout no longer skips the whole config;
+  DLCs are still generated from appinfo / the store.
 * **CLI fix.** `--debug`, `--force` and `--path` crashed with System.CommandLine 2.x; fixed.
 
 ### Build
